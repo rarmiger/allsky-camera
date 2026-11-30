@@ -8,10 +8,17 @@
     <link rel="stylesheet" href="styles.css">
 
     <style>
+        .camera-layout {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+        }
+
         .refresh-button {
-            display: inline-block;
+            display: block;
             padding: 12px 24px;
-            margin: 16px 0 8px;
+            margin: 16px auto;
             font-size: 17px;
             font-weight: bold;
             color: white;
@@ -26,11 +33,6 @@
             opacity: 0.6;
             cursor: wait;
         }
-
-        .refresh-status {
-            font-size: 0.9em;
-            margin: 6px 0;
-        }
     </style>
 </head>
 <body>
@@ -43,30 +45,25 @@
         </a>
     </p>
 
-    <div class="image-container">
-        <a id="still-link" href="https://www.dropbox.com/scl/fi/4e350bwitjzicvwlr29ji/cam_still.jpg?rlkey=qn83hj8fbnyw2qs40sxsod1zz&raw=1"
-           target="_blank" rel="noopener">
-            <img id="preview-image"
-                 src="https://www.dropbox.com/scl/fi/jmuwe6me1oadwfw2h6wm8/preview.jpg?rlkey=ss9y17c7xva39xquzm97bgc72&raw=1"
-                 alt="Latest All-Sky Image">
-            <div class="image-overlay">
-                Click for Full Resolution
-            </div>
-        </a>
+    <div class="camera-layout">
+
+        <div class="image-container">
+            <a id="still-link" href="https://www.dropbox.com/scl/fi/4e350bwitjzicvwlr29ji/cam_still.jpg?rlkey=qn83hj8fbnyw2qs40sxsod1zz&raw=1"
+               target="_blank" rel="noopener">
+                <img id="preview-image"
+                     src="https://www.dropbox.com/scl/fi/jmuwe6me1oadwfw2h6wm8/preview.jpg?rlkey=ss9y17c7xva39xquzm97bgc72&raw=1"
+                     alt="Latest All-Sky Image">
+                <div class="image-overlay">
+                    Click for Full Resolution
+                </div>
+            </a>
+        </div>
+
+        <button id="refresh-button" class="refresh-button">
+            &#x21bb; Refresh Image
+        </button>
+
     </div>
-
-    <button id="refresh-button" class="refresh-button">
-        &#x21bb; Refresh Image
-    </button>
-
-    <p class="footer">
-        Capture time is displayed on the image.
-    </p>
-
-    <p class="refresh-status" id="refresh-status"
-       aria-live="polite">
-        Loading image...
-    </p>
 
     <script>
         const previewUrl = "https://www.dropbox.com/scl/fi/jmuwe6me1oadwfw2h6wm8/preview.jpg?rlkey=ss9y17c7xva39xquzm97bgc72&raw=1";
@@ -75,30 +72,22 @@
         const image = document.getElementById("preview-image");
         const stillLink = document.getElementById("still-link");
         const button = document.getElementById("refresh-button");
-        const status = document.getElementById("refresh-status");
 
-        // Add a unique query parameter to bypass browser caching.
+        // Bypass browser caching.
         function freshUrl(source, timestamp) {
             const url = new URL(source);
             url.searchParams.set("t", timestamp);
             return url.toString();
         }
 
-        // Update the status only after an image successfully loads.
-        function imageLoaded() {
-            status.textContent =
-                "Image loaded: " + new Date().toLocaleString();
-
+        image.addEventListener("load", function () {
             button.disabled = false;
             button.innerHTML = "&#x21bb; Refresh Image";
-        }
-
-        image.addEventListener("load", imageLoaded);
+        });
 
         image.addEventListener("error", function () {
-            status.textContent = "Unable to load image. Try refreshing.";
             button.disabled = false;
-            button.innerHTML = "&#x21bb; Refresh Image";
+            button.textContent = "Retry Refresh";
         });
 
         function refreshImage() {
@@ -106,7 +95,6 @@
 
             button.disabled = true;
             button.textContent = "Refreshing...";
-            status.textContent = "Requesting latest image...";
 
             stillLink.href = freshUrl(stillUrl, timestamp);
             image.src = freshUrl(previewUrl, timestamp);
@@ -114,7 +102,7 @@
 
         button.addEventListener("click", refreshImage);
 
-        // Request a fresh image whenever the page initially loads.
+        // Load a fresh image when opening the page.
         refreshImage();
     </script>
 
