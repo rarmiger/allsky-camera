@@ -169,5 +169,190 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) poll();
 });
 </script>
+
+<details id="archive-panel">
+  <summary>Historical images</summary>
+  <p><label>Archive date (site local)
+    <select id="archive-date" disabled></select>
+  </label></p>
+  <p id="archive-status" role="status"></p>
+  <div class="controls">
+    <button id="archive-prev" disabled>Previous</button>
+    <button id="archive-next" disabled>Next</button>
+    <a id="archive-full" hidden target="_blank" rel="noopener">Open full-resolution JPEG</a>
+  </div>
+  <label for="archive-slider">Frame <span id="archive-time"></span></label>
+  <input id="archive-slider" type="range" min="0" max="0" value="0" disabled>
+  <img id="archive-image" hidden alt="Selected historical all-sky frame"
+       style="aspect-ratio: 4056 / 3040; object-fit: contain">
+</details>
+
+<details id="video-panel">
+  <summary>Daily timelapses</summary>
+  <p><label>Window end date (site local)
+    <select id="video-date" disabled></select>
+  </label></p>
+  <p id="video-status" role="status"></p>
+  <video id="archive-video" controls playsinline preload="none" hidden
+         style="width: 100%"></video>
+  <p><a id="video-file" hidden target="_blank" rel="noopener">Open MP4 to save</a></p>
+</details>
+
+<style>
+  details { margin: 1rem 0; padding: .75rem; border: 1px solid #354354; }
+  summary { cursor: pointer; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+
+<script>
+(() => {
+  "use strict";
+  const get = id => document.getElementById(id);
+  const archiveDate = get("archive-date");
+  const videoDate = get("video-date");
+  const slider = get("archive-slider");
+  const image = get("archive-image");
+  const full = get("archive-full");
+  const video = get("archive-video");
+  const videoFile = get("video-file");
+  let catalogRequest;
+  let manifest = null;
+  let dateRequest = 0;
+
+  async function readJSON(path) {
+    const response = await fetch(media + path, {
+      cache: "no-cache", signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+
+  function catalog() {
+    return catalogRequest ??= readJSON("/archive-index/catalog.json")
+      .catch(error => {
+        catalogRequest = null;
+        throw error;
+      });
+  }
+
+  function setOptions(select, prompt, labels) {
+    select.replaceChildren(new Option(prompt, ""));
+    labels.forEach((label, index) => select.add(new Option(label, index)));
+    select.disabled = labels.length === 0;
+  }
+
+  function markFrame() {
+    const index = Number(slider.value);
+    const file = manifest?.frames[index];
+    get("archive-time").textContent = file
+      ? `${frameTime(file.slice(0, -4))} · ${index + 1} / ${manifest.frames.length}`
+      : "";
+    get("archive-prev").disabled = !file || index === 0;
+    get("archive-next").disabled = !file || index >= manifest.frames.length - 1;
+    return file;
+  }
+
+  function showFrame() {
+    const file = markFrame();
+    if (!file) return;
+    get("archive-status").textContent = "Loading selected frame…";
+    full.hidden = true;
+    image.hidden = false;
+    image.src = media + manifest.image_base + file;
+  }
+
+  image.onload = () => {
+    get("archive-status").textContent = "";
+    full.href = image.currentSrc;
+    full.hidden = false;
+  };
+  image.onerror = () => {
+    image.hidden = true;
+    full.hidden = true;
+    get("archive-status").textContent =
+      "Selected frame unavailable. Try Previous or Next.";
+  };
+
+  slider.oninput = markFrame;
+  slider.onchange = showFrame;
+  for (const [id, offset] of [["archive-prev", -1], ["archive-next", 1]]) {
+    get(id).onclick = () => {
+      slider.value = Number(slider.value) + offset;
+      showFrame();
+    };
+  }
+
+  archiveDate.onchange = async () => {
+    const token = ++dateRequest;
+    const selected = archiveDate.value;
+    manifest = null;
+    slider.disabled = true;
+    image.hidden = full.hidden = true;
+    image.removeAttribute("src");
+    markFrame();
+    const status = get("archive-status");
+    status.textContent = selected === "" ? "" : "Loading frame list…";
+    if (selected === "") return;
+    try {
+      const day = (await catalog()).image_days[Number(selected)];
+      const result = await readJSON(day.manifest);
+      if (token !== dateRequest) return;
+      manifest = result;
+      slider.max = Math.max(0, manifest.frames.length - 1);
+      slider.value = slider.max;
+      slider.disabled = manifest.frames.length < 2;
+      if (manifest.frames.length) showFrame();
+      else status.textContent = "No frames available for this date.";
+    } catch {
+      if (token === dateRequest) {
+        status.textContent = "Frame list unavailable. Try another date or reload.";
+      }
+    }
+  };
+
+  videoDate.onchange = async () => {
+    const selected = videoDate.value;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    video.hidden = videoFile.hidden = true;
+    get("video-status").textContent = "";
+    if (selected === "") return;
+    const item = (await catalog()).videos[Number(selected)];
+    if (videoDate.value !== selected) return;
+    video.src = videoFile.href = media + item.path;
+    video.hidden = videoFile.hidden = false;
+    get("video-status").textContent =
+      `${item.window_end_date} · ${(item.size_bytes / 1e6).toFixed(1)} MB · Press Play to start`;
+  };
+  video.onerror = () => {
+    if (video.hasAttribute("src")) {
+      get("video-status").textContent = "Video unavailable or playback failed.";
+    }
+  };
+
+  function setupPanel(panel, select, status, key, prompt, label) {
+    const details = get(panel);
+    let ready = false;
+    details.addEventListener("toggle", async () => {
+      if (!details.open || ready) return;
+      get(status).textContent = "Loading catalog…";
+      try {
+        const rows = (await catalog())[key];
+        setOptions(select, prompt, rows.map(label));
+        get(status).textContent = rows.length ? "" : "Nothing available yet.";
+        ready = true;
+      } catch {
+        get(status).textContent = "Catalog unavailable. Close and reopen to retry.";
+      }
+    });
+  }
+
+  setupPanel("archive-panel", archiveDate, "archive-status", "image_days",
+             "Choose a date", row => `${row.date} (${row.frame_count} frames)`);
+  setupPanel("video-panel", videoDate, "video-status", "videos",
+             "Choose a timelapse", row => row.window_end_date);
+})();
+</script>
 </body>
 </html>
