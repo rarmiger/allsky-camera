@@ -18,7 +18,16 @@
 </style>
 </head>
 <body>
-<h1>AllSky — Experimental Live View</h1>
+<h1>AllSky Observatory</h1>
+<div class="tabs" role="tablist" aria-label="AllSky views">
+  <button type="button" id="live-tab" role="tab" aria-selected="true"
+          aria-controls="live-panel">Live / Recent</button>
+  <button type="button" id="archive-tab" role="tab" aria-selected="false"
+          aria-controls="archive-panel" tabindex="-1">Image Archive</button>
+  <button type="button" id="video-tab" role="tab" aria-selected="false"
+          aria-controls="video-panel" tabindex="-1">Historic Timelapses</button>
+</div>
+<section id="live-panel" role="tabpanel" aria-labelledby="live-tab" tabindex="0">
 <p id="status" role="status">Connecting…</p>
 <p id="frame">No frame displayed yet.</p>
 <img id="image" width="811" height="608" alt="All-sky camera preview">
@@ -30,6 +39,7 @@
 </div>
 <label for="slider">Recent frames <span id="slider-time"></span></label>
 <input id="slider" type="range" min="0" max="0" value="0" disabled>
+</section>
 <script>
 "use strict";
 const media = "https://astropi.tail9a0889.ts.net";
@@ -141,7 +151,7 @@ $("slider").onchange = () => {
 $("still").href = `${media}/cam_still.jpg`;
 
 async function poll() {
-  if (document.hidden || polling) return;
+  if (document.hidden || $("live-panel").hidden || polling) return;
   polling = true;
   try {
     const response = await fetch(`${media}/live.json`, {
@@ -170,8 +180,7 @@ document.addEventListener("visibilitychange", () => {
 });
 </script>
 
-<details id="archive-panel">
-  <summary>Historical images</summary>
+<section id="archive-panel" role="tabpanel" aria-labelledby="archive-tab" tabindex="0" hidden>
   <p><label>Observing night (noon to noon, site local)
     <select id="archive-date" disabled></select>
   </label></p>
@@ -189,10 +198,9 @@ document.addEventListener("visibilitychange", () => {
   <input id="archive-slider" type="range" min="0" max="0" value="0" disabled>
   <img id="archive-image" hidden alt="Selected historical all-sky frame"
        style="aspect-ratio: 4056 / 3040; object-fit: contain">
-</details>
+</section>
 
-<details id="video-panel">
-  <summary>Daily timelapses</summary>
+<section id="video-panel" role="tabpanel" aria-labelledby="video-tab" tabindex="0" hidden>
   <p><label>Timelapse (site-local dates)
     <select id="video-date" disabled></select>
   </label></p>
@@ -201,11 +209,14 @@ document.addEventListener("visibilitychange", () => {
   <video id="archive-video" controls playsinline preload="none" hidden
          style="width: 100%"></video>
   <p><a id="video-file" hidden target="_blank" rel="noopener">Open MP4 to save</a></p>
-</details>
+</section>
 
 <style>
-  details { margin: 1rem 0; padding: .75rem; border: 1px solid #354354; }
-  summary { cursor: pointer; font-weight: 600; }
+  .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+  .tabs button { background: #192330; color: inherit; border: 1px solid #354354;
+                 border-radius: .35rem; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: #263d53; border-color: #9ed6ff; }
+  .tabs button:focus-visible { outline: 2px solid #9ed6ff; outline-offset: 2px; }
   #archive-status { min-block-size: 2lh; }
   #archive-full:not([href]) { visibility: hidden; }
   [hidden] { display: none !important; }
@@ -408,10 +419,11 @@ document.addEventListener("visibilitychange", () => {
   };
 
   function setupPanel(panel, select, status, key, prompt, label) {
-    const details = get(panel);
-    let ready = false;
-    details.addEventListener("toggle", async () => {
-      if (!details.open || ready) return;
+    const section = get(panel);
+    let ready = false, loading = false;
+    section.addEventListener("allsky:activate", async () => {
+      if (ready || loading) return;
+      loading = true;
       get(status).textContent = "Loading catalog…";
       try {
         const rows = (await catalog())[key];
@@ -419,7 +431,9 @@ document.addEventListener("visibilitychange", () => {
         get(status).textContent = rows.length ? "" : "Nothing available yet.";
         ready = true;
       } catch {
-        get(status).textContent = "Catalog unavailable. Close and reopen to retry.";
+        get(status).textContent = "Catalog unavailable. Select this tab again to retry.";
+      } finally {
+        loading = false;
       }
     });
   }
@@ -428,6 +442,39 @@ document.addEventListener("visibilitychange", () => {
              "Choose a night", row => `Night of ${row.start_date} (${row.frame_count} frames)`);
   setupPanel("video-panel", videoDate, "video-status", "videos",
              "Choose a timelapse", timelapseLabel);
+})();
+</script>
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll(".tabs [role=tab]")];
+  const panelFor = tab => document.getElementById(tab.getAttribute("aria-controls"));
+
+  function activate(target) {
+    for (const tab of tabs) {
+      const selected = tab === target;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      panelFor(tab).hidden = !selected;
+    }
+    if (target.id !== "video-tab") document.getElementById("archive-video").pause();
+    if (target.id === "live-tab") poll();
+    else panelFor(target).dispatchEvent(new Event("allsky:activate"));
+  }
+
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener("click", () => activate(tab));
+    tab.addEventListener("keydown", event => {
+      let next;
+      if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      tabs[next].focus();
+      activate(tabs[next]);
+    });
+  }
 })();
 </script>
 </body>
