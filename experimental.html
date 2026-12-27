@@ -189,9 +189,10 @@ document.addEventListener("visibilitychange", () => {
 
 <details id="video-panel">
   <summary>Daily timelapses</summary>
-  <p><label>Window end date (site local)
+  <p><label>Timelapse (site-local dates)
     <select id="video-date" disabled></select>
   </label></p>
+  <p>“Night of” names the evening before the window end date. Videos use a rolling capture window and may include daylight.</p>
   <p id="video-status" role="status"></p>
   <video id="archive-video" controls playsinline preload="none" hidden
          style="width: 100%"></video>
@@ -358,6 +359,18 @@ document.addEventListener("visibilitychange", () => {
     }
   };
 
+  const videoDateLabel = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium", timeZone: "UTC"
+  });
+
+  function timelapseLabel(item) {
+    // Treat these as calendar dates, independent of the viewer's timezone.
+    const end = new Date(`${item.window_end_date}T00:00:00Z`);
+    const night = new Date(end.getTime());
+    night.setUTCDate(night.getUTCDate() - 1);
+    return `Night of ${videoDateLabel.format(night)} · window ended ${videoDateLabel.format(end)}`;
+  }
+
   videoDate.onchange = async () => {
     const selected = videoDate.value;
     video.pause();
@@ -371,7 +384,7 @@ document.addEventListener("visibilitychange", () => {
     video.src = videoFile.href = media + item.path;
     video.hidden = videoFile.hidden = false;
     get("video-status").textContent =
-      `${item.window_end_date} · ${(item.size_bytes / 1e6).toFixed(1)} MB · Press Play to start`;
+      `${timelapseLabel(item)} · ${(item.size_bytes / 1e6).toFixed(1)} MB · Press Play to start`;
   };
   video.onerror = () => {
     if (video.hasAttribute("src")) {
@@ -399,7 +412,7 @@ document.addEventListener("visibilitychange", () => {
   setupPanel("archive-panel", archiveDate, "archive-status", "image_sessions",
              "Choose a night", row => `Night of ${row.start_date} (${row.frame_count} frames)`);
   setupPanel("video-panel", videoDate, "video-status", "videos",
-             "Choose a timelapse", row => row.window_end_date);
+             "Choose a timelapse", timelapseLabel);
 })();
 </script>
 </body>
