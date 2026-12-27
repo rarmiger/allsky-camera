@@ -22,11 +22,11 @@
 <h1>AllSky Observatory</h1>
 <div class="tabs" role="tablist" aria-label="AllSky views">
   <button type="button" id="live-tab" role="tab" aria-selected="true"
-          aria-controls="live-panel">Live / Recent</button>
+          aria-controls="live-panel" aria-label="Live / Recent"><span class="tab-long">Live / Recent</span><span class="tab-short" aria-hidden="true">Live</span></button>
   <button type="button" id="archive-tab" role="tab" aria-selected="false"
-          aria-controls="archive-panel" tabindex="-1">Image Archive</button>
+          aria-controls="archive-panel" tabindex="-1" aria-label="Image Archive"><span class="tab-long">Image Archive</span><span class="tab-short" aria-hidden="true">Archive</span></button>
   <button type="button" id="video-tab" role="tab" aria-selected="false"
-          aria-controls="video-panel" tabindex="-1">Historic Timelapses</button>
+          aria-controls="video-panel" tabindex="-1" aria-label="Historic Timelapses"><span class="tab-long">Historic Timelapses</span><span class="tab-short" aria-hidden="true">Videos</span></button>
 </div>
 <section id="live-panel" role="tabpanel" aria-labelledby="live-tab" tabindex="0">
 <p id="status" role="status">Connecting…</p>
@@ -95,7 +95,11 @@ function display(id) {
     pending = null;
     shown = id;
     $("image").src = candidate.src;
-    $("frame").textContent = `Displayed frame: ${frameTime(id)} · ${id}`;
+    $("frame").textContent = `Frame: ${frameTime(id)}`;
+    const rawId = document.createElement("span");
+    rawId.className = "frame-id";
+    rawId.textContent = ` · ${id}`;
+    $("frame").append(rawId);
     updateControls();
   };
   candidate.onerror = () => {
@@ -218,6 +222,35 @@ document.addEventListener("visibilitychange", () => {
                  border-radius: .35rem; cursor: pointer; }
   .tabs button[aria-selected="true"] { background: #263d53; border-color: #9ed6ff; }
   .tabs button:focus-visible { outline: 2px solid #9ed6ff; outline-offset: 2px; }
+  .tab-short { display: none; }
+  @media (max-width: 520px) {
+    body { padding: .75rem; }
+    h1 { margin: .25rem 0 .75rem; }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin-bottom: .65rem;
+    }
+    .tabs button, #live-panel .controls button {
+      min-height: 44px;
+      padding: .4rem .5rem;
+      font-size: .9rem;
+    }
+    .tab-long, #live-panel .frame-id, #live-panel #slider-time {
+      display: none;
+    }
+    .tab-short { display: inline; }
+    #live-panel #status, #live-panel #frame {
+      margin: .35rem 0;
+      font-size: .875rem;
+      line-height: 1.35;
+    }
+    #live-panel #image { margin-top: .6rem; }
+    #live-panel .controls { gap: .4rem; align-items: center; }
+    #live-panel #still { flex-basis: 100%; font-size: .875rem; }
+    #live-panel label[for="slider"] { font-size: .875rem; }
+    #live-panel:has(#slider:active) #slider-time { display: inline; }
+  }
   #archive-status { min-block-size: 2lh; }
   #archive-full:not([href]) { visibility: hidden; }
   [hidden] { display: none !important; }
