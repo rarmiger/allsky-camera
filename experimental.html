@@ -22,11 +22,11 @@
 <h1>AllSky Observatory</h1>
 <div class="tabs" role="tablist" aria-label="AllSky views">
   <button type="button" id="live-tab" role="tab" aria-selected="true"
-          aria-controls="live-panel" aria-label="Live / Recent"><span class="tab-long">Live / Recent</span><span class="tab-short" aria-hidden="true">Live</span></button>
+          aria-controls="live-panel" >Live</button>
   <button type="button" id="archive-tab" role="tab" aria-selected="false"
-          aria-controls="archive-panel" tabindex="-1" aria-label="Image Archive"><span class="tab-long">Image Archive</span><span class="tab-short" aria-hidden="true">Archive</span></button>
+          aria-controls="archive-panel" tabindex="-1" >Images</button>
   <button type="button" id="video-tab" role="tab" aria-selected="false"
-          aria-controls="video-panel" tabindex="-1" aria-label="Historic Timelapses"><span class="tab-long">Historic Timelapses</span><span class="tab-short" aria-hidden="true">Videos</span></button>
+          aria-controls="video-panel" tabindex="-1" >Videos</button>
 </div>
 <section id="live-panel" role="tabpanel" aria-labelledby="live-tab" tabindex="0">
 <p id="status" role="status">Connecting…</p>
@@ -36,7 +36,7 @@
   <button id="prev" disabled>Previous</button>
   <button id="next" disabled>Next</button>
   <button id="live" disabled>Back to live</button>
-  <a id="still" hidden target="_blank" rel="noopener">Open latest full-resolution still</a>
+  <a id="still" hidden target="_blank" rel="noopener">Latest full-res</a>
 </div>
 <label for="slider">Recent frames <span id="slider-time"></span></label>
 <input id="slider" type="range" min="0" max="0" value="0" disabled>
@@ -73,10 +73,10 @@ function updateControls() {
   }
 
   const age = Math.max(0, Math.floor((Date.now() - completed) / 1000));
-  let state = following ? "Following live" : "Paused";
+  let state = following ? "Live" : "Paused";
   if (unavailable) state += " · Camera endpoint unreachable";
   else if (Number.isFinite(age)) {
-    state += ` · Latest capture completed ${age} s ago`;
+    state += ` · ${following ? "" : "latest "}${age} s ago`;
     if (age > 90) state += " (stale)";
   }
   if (!following && shown && index < 0) state += " · Displayed frame aged out";
@@ -95,11 +95,8 @@ function display(id) {
     pending = null;
     shown = id;
     $("image").src = candidate.src;
-    $("frame").textContent = `Frame: ${frameTime(id)}`;
-    const rawId = document.createElement("span");
-    rawId.className = "frame-id";
-    rawId.textContent = ` · ${id}`;
-    $("frame").append(rawId);
+    $("frame").textContent = `${frameTime(id)}`;
+    $("frame").title = id;
     updateControls();
   };
   candidate.onerror = () => {
@@ -186,18 +183,18 @@ document.addEventListener("visibilitychange", () => {
 </script>
 
 <section id="archive-panel" role="tabpanel" aria-labelledby="archive-tab" tabindex="0" hidden>
-  <p><label>Observing night (noon to noon, site local)
+  <p><label>Night
     <select id="archive-date" disabled></select>
   </label></p>
   <p id="archive-download-row" hidden>
-    <a id="archive-download" target="_blank" rel="noopener">Download night (.zip)</a>
+    <a id="archive-download" target="_blank" rel="noopener">Download ZIP</a>
     <span id="archive-download-note"></span>
   </p>
   <p id="archive-status" role="status"></p>
   <div class="controls">
     <button id="archive-prev" disabled>Previous</button>
     <button id="archive-next" disabled>Next</button>
-    <a id="archive-full" target="_blank" rel="noopener">Open JPEG in new tab</a>
+    <a id="archive-full" target="_blank" rel="noopener">Open JPEG</a>
   </div>
   <label for="archive-slider">Frame <span id="archive-time"></span></label>
   <input id="archive-slider" type="range" min="0" max="0" value="0" disabled>
@@ -206,14 +203,13 @@ document.addEventListener("visibilitychange", () => {
 </section>
 
 <section id="video-panel" role="tabpanel" aria-labelledby="video-tab" tabindex="0" hidden>
-  <p><label>Timelapse (site-local dates)
+  <p><label>Night
     <select id="video-date" disabled></select>
   </label></p>
-  <p>“Night of” names the evening before the window end date. Videos use a rolling capture window and may include daylight.</p>
   <p id="video-status" role="status"></p>
   <video id="archive-video" controls playsinline preload="metadata" hidden
          style="width: 100%; aspect-ratio: 4056 / 3040; background: #080b10"></video>
-  <p><a id="video-file" hidden target="_blank" rel="noopener">Open MP4 to save</a></p>
+  <p><a id="video-file" hidden target="_blank" rel="noopener">Open MP4</a></p>
 </section>
 
 <style>
@@ -222,7 +218,6 @@ document.addEventListener("visibilitychange", () => {
                  border-radius: .35rem; cursor: pointer; }
   .tabs button[aria-selected="true"] { background: #263d53; border-color: #9ed6ff; }
   .tabs button:focus-visible { outline: 2px solid #9ed6ff; outline-offset: 2px; }
-  .tab-short { display: none; }
   @media (max-width: 520px) {
     body { padding: .75rem; }
     h1 { margin: .25rem 0 .75rem; }
@@ -236,10 +231,8 @@ document.addEventListener("visibilitychange", () => {
       padding: .4rem .5rem;
       font-size: .9rem;
     }
-    .tab-long, #live-panel .frame-id, #live-panel #slider-time {
-      display: none;
-    }
-    .tab-short { display: inline; }
+    #live-panel #slider-time { display: none; }
+    #archive-date, #video-date { display: block; width: 100%; margin-top: .25rem; }
     #live-panel #status, #live-panel #frame {
       margin: .35rem 0;
       font-size: .875rem;
@@ -251,7 +244,20 @@ document.addEventListener("visibilitychange", () => {
     #live-panel label[for="slider"] { font-size: .875rem; }
     #live-panel:has(#slider:active) #slider-time { display: inline; }
   }
-  #archive-status { min-block-size: 2lh; }
+  .controls button, #archive-date, #video-date {
+    min-height: 44px;
+    box-sizing: border-box;
+    font: inherit;
+    color: inherit;
+    background-color: #192330;
+    border: 1px solid #354354;
+    border-radius: .5rem;
+  }
+  .controls button { appearance: none; }
+  .controls button:disabled { opacity: .45; }
+  #archive-date, #video-date { max-width: 100%; padding-inline: .65rem; }
+  #archive-status { min-block-size: 1lh; margin: .25rem 0; font-size: .875rem; }
+  #archive-download-row, #video-status { font-size: .875rem; }
   #archive-full:not([href]) { visibility: hidden; }
   [hidden] { display: none !important; }
 </style>
@@ -311,7 +317,7 @@ document.addEventListener("visibilitychange", () => {
     if (!path) return;
     const token = ++imageRequest;
     const status = get("archive-status");
-    status.textContent = "Loading selected frame…";
+    status.textContent = "Loading…";
     full.removeAttribute("href");
 
     const candidate = new Image();
@@ -404,7 +410,7 @@ document.addEventListener("visibilitychange", () => {
         get("archive-download").href =
           `${media}/downloads/night-${night.start_date}.zip`;
         get("archive-download-note").textContent =
-          ` · ${manifest.frames.length.toLocaleString()} full-resolution JPEGs; a full night can be several GB.`;
+          ` · ${manifest.frames.length.toLocaleString()} JPEGs · may be several GB`;
         get("archive-download-row").hidden = false;
       }
       slider.max = Math.max(0, manifest.frames.length - 1);
@@ -428,7 +434,7 @@ document.addEventListener("visibilitychange", () => {
     const end = new Date(`${item.window_end_date}T00:00:00Z`);
     const night = new Date(end.getTime());
     night.setUTCDate(night.getUTCDate() - 1);
-    return `Night of ${videoDateLabel.format(night)} · window ended ${videoDateLabel.format(end)}`;
+    return `Night of ${videoDateLabel.format(night)}`;
   }
 
   videoDate.onchange = async () => {
@@ -444,7 +450,7 @@ document.addEventListener("visibilitychange", () => {
     video.src = videoFile.href = media + item.path;
     video.hidden = videoFile.hidden = false;
     get("video-status").textContent =
-      `${timelapseLabel(item)} · ${(item.size_bytes / 1e6).toFixed(1)} MB · Press Play to start`;
+      `Ended ${videoDateLabel.format(new Date(`${item.window_end_date}T00:00:00Z`))} · ${(item.size_bytes / 1e6).toFixed(1)} MB`;
   };
   video.onerror = () => {
     if (video.hasAttribute("src")) {
