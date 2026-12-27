@@ -45,7 +45,7 @@
   <button id="prev" disabled>Previous</button>
   <button id="next" disabled>Next</button>
   <button id="live" disabled>Back to live</button>
-  <a id="still" hidden target="_blank" rel="noopener">Latest full-res</a>
+  <a id="still" hidden target="_blank" rel="noopener">View Full Resolution</a>
 </div>
 <label for="slider">Recent frames <span id="slider-time"></span></label>
 <input id="slider" type="range" min="0" max="0" value="0" disabled>
@@ -104,6 +104,8 @@ function display(id) {
     pending = null;
     shown = id;
     $("image").src = candidate.src;
+    $("still").href = fullResolutionURL(id);
+    $("still").hidden = false;
     $("frame").textContent = `${frameTime(id)}`;
     $("frame").title = id;
     updateControls();
@@ -159,7 +161,20 @@ $("slider").onchange = () => {
   updateControls();
 };
 
-$("still").href = `${media}/cam_still.jpg`;
+const archiveDayClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  year: "numeric", month: "2-digit", day: "2-digit"
+});
+
+function fullResolutionURL(id) {
+  const utc = id.slice(0, 10) + "T" +
+    id.slice(11, 19).replaceAll("-", ":") + "Z";
+  const {month, day, year} = Object.fromEntries(
+    archiveDayClock.formatToParts(new Date(utc))
+      .map(({type, value}) => [type, value])
+  );
+  return `${media}/archive/${month}-${day}-${year}/${id}.jpg`;
+}
 
 async function poll() {
   if (document.hidden || $("live-panel").hidden || polling) return;
@@ -174,7 +189,6 @@ async function poll() {
     completed = Date.parse(record.capture_completed_at);
     frames = (record.recent_frames ?? []).filter(id => framePattern.test(id));
     unavailable = false;
-    $("still").hidden = !Number.isFinite(completed);
     if (following && frames.includes(record.frame_id)) display(record.frame_id);
   } catch {
     unavailable = true;
