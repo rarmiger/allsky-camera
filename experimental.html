@@ -172,7 +172,7 @@ document.addEventListener("visibilitychange", () => {
 
 <details id="archive-panel">
   <summary>Historical images</summary>
-  <p><label>Archive date (site local)
+  <p><label>Observing night (noon to noon, site local)
     <select id="archive-date" disabled></select>
   </label></p>
   <p id="archive-status" role="status"></p>
@@ -244,22 +244,23 @@ document.addEventListener("visibilitychange", () => {
 
   function markFrame() {
     const index = Number(slider.value);
-    const file = manifest?.frames[index];
+    const path = manifest?.frames[index];
+    const file = path?.split("/").at(-1);
     get("archive-time").textContent = file
       ? `${frameTime(file.slice(0, -4))} · ${index + 1} / ${manifest.frames.length}`
       : "";
     get("archive-prev").disabled = !file || index === 0;
     get("archive-next").disabled = !file || index >= manifest.frames.length - 1;
-    return file;
+    return path;
   }
 
   function showFrame() {
-    const file = markFrame();
-    if (!file) return;
+    const path = markFrame();
+    if (!path) return;
     get("archive-status").textContent = "Loading selected frame…";
     full.hidden = true;
     image.hidden = false;
-    image.src = media + manifest.image_base + file;
+    image.src = media + path;
   }
 
   image.onload = () => {
@@ -295,18 +296,18 @@ document.addEventListener("visibilitychange", () => {
     status.textContent = selected === "" ? "" : "Loading frame list…";
     if (selected === "") return;
     try {
-      const day = (await catalog()).image_days[Number(selected)];
-      const result = await readJSON(day.manifest);
+      const night = (await catalog()).image_sessions[Number(selected)];
+      const result = await readJSON(night.manifest);
       if (token !== dateRequest) return;
       manifest = result;
       slider.max = Math.max(0, manifest.frames.length - 1);
       slider.value = slider.max;
       slider.disabled = manifest.frames.length < 2;
       if (manifest.frames.length) showFrame();
-      else status.textContent = "No frames available for this date.";
+      else status.textContent = "No frames available for this night.";
     } catch {
       if (token === dateRequest) {
-        status.textContent = "Frame list unavailable. Try another date or reload.";
+        status.textContent = "Frame list unavailable. Try another night or reload.";
       }
     }
   };
@@ -349,8 +350,8 @@ document.addEventListener("visibilitychange", () => {
     });
   }
 
-  setupPanel("archive-panel", archiveDate, "archive-status", "image_days",
-             "Choose a date", row => `${row.date} (${row.frame_count} frames)`);
+  setupPanel("archive-panel", archiveDate, "archive-status", "image_sessions",
+             "Choose a night", row => `Night of ${row.start_date} (${row.frame_count} frames)`);
   setupPanel("video-panel", videoDate, "video-status", "videos",
              "Choose a timelapse", row => row.window_end_date);
 })();
