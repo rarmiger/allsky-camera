@@ -17,6 +17,14 @@
   #frame, #slider-time { font-variant-numeric: tabular-nums; }
   a { color: #9ed6ff; }
   .tabs button, .controls button { touch-action: manipulation; }
+  @media (max-width: 520px) {
+    label[for="archive-slider"] {
+      display: block;
+      font-size: .875rem;
+      line-height: 1.35;
+      min-block-size: 2.7em;
+    }
+  }
 </style>
 </head>
 <body>
@@ -197,8 +205,8 @@ document.addEventListener("visibilitychange", () => {
     <button id="archive-next" disabled>Next</button>
     <a id="archive-full" target="_blank" rel="noopener">Open JPEG</a>
   </div>
-  <label for="archive-slider">Frame <span id="archive-time"></span></label>
-  <input id="archive-slider" type="range" min="0" max="0" value="0" disabled>
+  <label for="archive-slider"><span id="archive-time"></span></label>
+  <input id="archive-slider" aria-label="Frame" type="range" min="0" max="0" value="0" disabled>
   <img id="archive-image" hidden alt="Selected historical all-sky frame"
        style="aspect-ratio: 4056 / 3040; object-fit: contain">
 </section>
@@ -306,7 +314,7 @@ document.addEventListener("visibilitychange", () => {
     const path = manifest?.frames[index];
     const file = path?.split("/").at(-1);
     get("archive-time").textContent = file
-      ? `${frameTime(file.slice(0, -4))} · ${index + 1} / ${manifest.frames.length}`
+      ? `${frameTime(file.slice(0, -4)).replace(" at ", " ")} (${index + 1} / ${manifest.frames.length})`
       : "";
     get("archive-prev").disabled = !file || index === 0;
     get("archive-next").disabled = !file || index >= manifest.frames.length - 1;
