@@ -431,6 +431,11 @@ document.addEventListener("visibilitychange", () => {
         setOptions(select, prompt, rows.map(label));
         get(status).textContent = rows.length ? "" : "Nothing available yet.";
         ready = true;
+        // The catalog lists newest entries first. Select once per page load.
+        if (rows.length) {
+          select.value = "0";
+          select.dispatchEvent(new Event("change"));
+        }
       } catch {
         get(status).textContent = "Catalog unavailable. Select this tab again to retry.";
       } finally {
