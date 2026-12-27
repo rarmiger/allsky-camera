@@ -1,110 +1,487 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Astro All-Sky Camera</title>
-    <link rel="shortcut icon" href="data:image/x-icon;," type="image/x-icon">
-    <link rel="stylesheet" href="styles.css">
-
-    <style>
-        .camera-layout {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            width: 100%;
-        }
-
-        .refresh-button {
-            display: block;
-            padding: 12px 24px;
-            margin: 16px auto;
-            font-size: 17px;
-            font-weight: bold;
-            color: white;
-            background-color: #2563eb;
-            border: none;
-            border-radius: 8px;
-            cursor: pointer;
-            touch-action: manipulation;
-        }
-
-        .refresh-button:disabled {
-            opacity: 0.6;
-            cursor: wait;
-        }
-    </style>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AllSky — Experimental Live View</title>
+<style>
+  :root { color-scheme: dark; font: 1rem system-ui; }
+  body { max-width: 58rem; margin: auto; padding: 1rem;
+         background: #10151d; color: #e3eaf2; }
+  h1 { font-size: 1.4rem; }
+  img { display: block; width: 100%; height: auto; background: #080b10; }
+  .controls { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+  button { padding: .5rem .8rem; font: inherit; }
+  input[type=range] { width: 100%; }
+  #frame, #slider-time { font-variant-numeric: tabular-nums; }
+  a { color: #9ed6ff; }
+</style>
 </head>
 <body>
+<h1>AllSky Observatory</h1>
+<div class="tabs" role="tablist" aria-label="AllSky views">
+  <button type="button" id="live-tab" role="tab" aria-selected="true"
+          aria-controls="live-panel">Live / Recent</button>
+  <button type="button" id="archive-tab" role="tab" aria-selected="false"
+          aria-controls="archive-panel" tabindex="-1">Image Archive</button>
+  <button type="button" id="video-tab" role="tab" aria-selected="false"
+          aria-controls="video-panel" tabindex="-1">Historic Timelapses</button>
+</div>
+<section id="live-panel" role="tabpanel" aria-labelledby="live-tab" tabindex="0">
+<p id="status" role="status">Connecting…</p>
+<p id="frame">No frame displayed yet.</p>
+<img id="image" width="811" height="608" alt="All-sky camera preview">
+<div class="controls">
+  <button id="prev" disabled>Previous</button>
+  <button id="next" disabled>Next</button>
+  <button id="live" disabled>Back to live</button>
+  <a id="still" hidden target="_blank" rel="noopener">Open latest full-resolution still</a>
+</div>
+<label for="slider">Recent frames <span id="slider-time"></span></label>
+<input id="slider" type="range" min="0" max="0" value="0" disabled>
+</section>
+<script>
+"use strict";
+const media = "https://astropi.tail9a0889.ts.net";
+const $ = id => document.getElementById(id);
+const framePattern = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC$/;
+const siteClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", dateStyle: "medium", timeStyle: "long"
+});
 
-    <h1>Astro All-Sky Camera v2.0</h1>
+let frames = [], shown = null, following = true, dragging = false;
+let sliderFrames = [], pending = null, request = 0, polling = false;
+let completed = NaN, unavailable = false, imageError = false;
 
-    <p>
-        <a href="https://www.dropbox.com/scl/fi/j9j2zl2wrudg2aho5h9sl/video-file.mp4?rlkey=05v0l0hd4mk7f8yjfrsq3miur&raw=1" target="_blank" rel="noopener">
-            View Latest Timelapse Video
-        </a>
-    </p>
+function frameTime(id) {
+  return siteClock.format(new Date(
+    id.slice(0, 10) + "T" + id.slice(11, 19).replaceAll("-", ":") + "Z"
+  ));
+}
 
-    <div class="camera-layout">
+function updateControls() {
+  const index = frames.indexOf(shown);
+  $("prev").disabled = index <= 0;
+  $("next").disabled = index < 0 || index >= frames.length - 1;
+  $("live").disabled = !frames.length || following;
+  if (!dragging) {
+    $("slider").max = Math.max(0, frames.length - 1);
+    $("slider").value = Math.max(0, index);
+    $("slider").disabled = frames.length < 2;
+    $("slider-time").textContent = index >= 0 ? frameTime(shown) : "";
+  }
 
-        <div class="image-container">
-            <a id="still-link" href="https://www.dropbox.com/scl/fi/0ydqmwsj8yrnne6tyfj0e/cam_still.jpg?rlkey=nbkzzxsid5b84uyanw0t5gbhl&raw=1"
-               target="_blank" rel="noopener">
-                <img id="preview-image"
-                     src="https://www.dropbox.com/scl/fi/hyk3cwptebir8zn0roep5/preview.jpg?rlkey=d280a2v3hbxbp5dgiycpowysj&raw=1"
-                     alt="Latest All-Sky Image">
-                <div class="image-overlay">
-                    Click for Full Resolution
-                </div>
-            </a>
-        </div>
+  const age = Math.max(0, Math.floor((Date.now() - completed) / 1000));
+  let state = following ? "Following live" : "Paused";
+  if (unavailable) state += " · Camera endpoint unreachable";
+  else if (Number.isFinite(age)) {
+    state += ` · Latest capture completed ${age} s ago`;
+    if (age > 90) state += " (stale)";
+  }
+  if (!following && shown && index < 0) state += " · Displayed frame aged out";
+  if (imageError) state += " · Selected preview unavailable";
+  if ($("status").textContent !== state) $("status").textContent = state;
+}
 
-        <button id="refresh-button" class="refresh-button">
-            &#x21bb; Refresh Image
-        </button>
+function display(id) {
+  if (!id || pending === id || shown === id) return;
+  const token = ++request;
+  pending = id;
+  imageError = false;
+  const candidate = new Image();
+  candidate.onload = () => {
+    if (token !== request) return;
+    pending = null;
+    shown = id;
+    $("image").src = candidate.src;
+    $("frame").textContent = `Displayed frame: ${frameTime(id)} · ${id}`;
+    updateControls();
+  };
+  candidate.onerror = () => {
+    if (token !== request) return;
+    pending = null;
+    imageError = true;
+    updateControls();
+  };
+  candidate.src = `${media}/recent/${id}.jpg`;
+}
 
-    </div>
+function pause() {
+  following = false;
+  ++request;             // Ignore any in-flight live preview.
+  pending = null;
+  imageError = false;
+}
 
-    <script>
-        const previewUrl = "https://www.dropbox.com/scl/fi/hyk3cwptebir8zn0roep5/preview.jpg?rlkey=d280a2v3hbxbp5dgiycpowysj&raw=1";
-        const stillUrl = "https://www.dropbox.com/scl/fi/0ydqmwsj8yrnne6tyfj0e/cam_still.jpg?rlkey=nbkzzxsid5b84uyanw0t5gbhl&raw=1";
+function step(offset) {
+  const index = frames.indexOf(shown);
+  const target = index >= 0 ? frames[index + offset] : null;
+  if (!target) return;
+  pause();
+  display(target);
+  updateControls();
+}
 
-        const image = document.getElementById("preview-image");
-        const stillLink = document.getElementById("still-link");
-        const button = document.getElementById("refresh-button");
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("live").onclick = () => {
+  following = true;
+  imageError = false;
+  display(frames.at(-1));
+  updateControls();
+};
+$("slider").oninput = () => {
+  if (!dragging) {
+    dragging = true;
+    sliderFrames = [...frames]; // Keep positions stable during a drag.
+    pause();
+  }
+  const id = sliderFrames[Number($("slider").value)];
+  if (id) $("slider-time").textContent = frameTime(id);
+  updateControls();
+};
+$("slider").onchange = () => {
+  const id = (dragging ? sliderFrames : frames)[Number($("slider").value)];
+  dragging = false;
+  pause();
+  display(id);
+  updateControls();
+};
 
-        // Bypass browser caching.
-        function freshUrl(source, timestamp) {
-            const url = new URL(source);
-            url.searchParams.set("t", timestamp);
-            return url.toString();
+$("still").href = `${media}/cam_still.jpg`;
+
+async function poll() {
+  if (document.hidden || $("live-panel").hidden || polling) return;
+  polling = true;
+  try {
+    const response = await fetch(`${media}/live.json`, {
+      cache: "no-cache",
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const record = await response.json();
+    completed = Date.parse(record.capture_completed_at);
+    frames = (record.recent_frames ?? []).filter(id => framePattern.test(id));
+    unavailable = false;
+    $("still").hidden = !Number.isFinite(completed);
+    if (following && frames.includes(record.frame_id)) display(record.frame_id);
+  } catch {
+    unavailable = true;
+  } finally {
+    polling = false;
+    updateControls();
+  }
+}
+
+poll();
+setInterval(poll, 10000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) poll();
+});
+</script>
+
+<section id="archive-panel" role="tabpanel" aria-labelledby="archive-tab" tabindex="0" hidden>
+  <p><label>Observing night (noon to noon, site local)
+    <select id="archive-date" disabled></select>
+  </label></p>
+  <p id="archive-download-row" hidden>
+    <a id="archive-download" target="_blank" rel="noopener">Download night (.zip)</a>
+    <span id="archive-download-note"></span>
+  </p>
+  <p id="archive-status" role="status"></p>
+  <div class="controls">
+    <button id="archive-prev" disabled>Previous</button>
+    <button id="archive-next" disabled>Next</button>
+    <a id="archive-full" target="_blank" rel="noopener">Open JPEG in new tab</a>
+  </div>
+  <label for="archive-slider">Frame <span id="archive-time"></span></label>
+  <input id="archive-slider" type="range" min="0" max="0" value="0" disabled>
+  <img id="archive-image" hidden alt="Selected historical all-sky frame"
+       style="aspect-ratio: 4056 / 3040; object-fit: contain">
+</section>
+
+<section id="video-panel" role="tabpanel" aria-labelledby="video-tab" tabindex="0" hidden>
+  <p><label>Timelapse (site-local dates)
+    <select id="video-date" disabled></select>
+  </label></p>
+  <p>“Night of” names the evening before the window end date. Videos use a rolling capture window and may include daylight.</p>
+  <p id="video-status" role="status"></p>
+  <video id="archive-video" controls playsinline preload="metadata" hidden
+         style="width: 100%; aspect-ratio: 4056 / 3040; background: #080b10"></video>
+  <p><a id="video-file" hidden target="_blank" rel="noopener">Open MP4 to save</a></p>
+</section>
+
+<style>
+  .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+  .tabs button { background: #192330; color: inherit; border: 1px solid #354354;
+                 border-radius: .35rem; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: #263d53; border-color: #9ed6ff; }
+  .tabs button:focus-visible { outline: 2px solid #9ed6ff; outline-offset: 2px; }
+  #archive-status { min-block-size: 2lh; }
+  #archive-full:not([href]) { visibility: hidden; }
+  [hidden] { display: none !important; }
+</style>
+
+<script>
+(() => {
+  "use strict";
+  const get = id => document.getElementById(id);
+  const archiveDate = get("archive-date");
+  const videoDate = get("video-date");
+  const slider = get("archive-slider");
+  const image = get("archive-image");
+  const full = get("archive-full");
+  const video = get("archive-video");
+  const videoFile = get("video-file");
+  let catalogRequest;
+  let manifest = null;
+  let dateRequest = 0;
+  let imageRequest = 0;
+
+  async function readJSON(path) {
+    const response = await fetch(media + path, {
+      cache: "no-cache", signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+
+  function catalog() {
+    return catalogRequest ??= readJSON("/archive-index/catalog.json")
+      .catch(error => {
+        catalogRequest = null;
+        throw error;
+      });
+  }
+
+  function setOptions(select, prompt, labels) {
+    select.replaceChildren(new Option(prompt, ""));
+    labels.forEach((label, index) => select.add(new Option(label, index)));
+    select.disabled = labels.length === 0;
+  }
+
+  function markFrame() {
+    const index = Number(slider.value);
+    const path = manifest?.frames[index];
+    const file = path?.split("/").at(-1);
+    get("archive-time").textContent = file
+      ? `${frameTime(file.slice(0, -4))} · ${index + 1} / ${manifest.frames.length}`
+      : "";
+    get("archive-prev").disabled = !file || index === 0;
+    get("archive-next").disabled = !file || index >= manifest.frames.length - 1;
+    return path;
+  }
+
+  function showFrame() {
+    const path = markFrame();
+    if (!path) return;
+    const token = ++imageRequest;
+    const status = get("archive-status");
+    status.textContent = "Loading selected frame…";
+    full.removeAttribute("href");
+
+    const candidate = new Image();
+    candidate.onload = () => {
+      if (token !== imageRequest) return;
+      image.src = candidate.src;
+      image.hidden = false;
+      full.href = candidate.src;
+      status.textContent = "";
+    };
+    candidate.onerror = () => {
+      if (token !== imageRequest) return;
+      status.textContent = image.hidden
+        ? "Selected JPEG unavailable. Try Previous or Next."
+        : "Selected JPEG unavailable. Still showing the last loaded image.";
+    };
+    candidate.src = media + path;
+  }
+
+  slider.oninput = markFrame;
+  slider.onchange = showFrame;
+  for (const [id, offset] of [["archive-prev", -1], ["archive-next", 1]]) {
+    get(id).onclick = () => {
+      slider.value = Number(slider.value) + offset;
+      showFrame();
+    };
+  }
+
+  const archiveClock = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23"
+  });
+
+  function initialArchiveFrame(session) {
+    const paths = session.frames;
+    const middle = Math.floor((paths.length - 1) / 2);
+    if (paths.length < 2) return 0;
+
+    function localParts(path) {
+      const id = path.split("/").at(-1);
+      const utc = id.slice(0, 10) + "T" +
+        id.slice(11, 19).replaceAll("-", ":") + "Z";
+      return Object.fromEntries(archiveClock.formatToParts(new Date(utc))
+        .map(({type, value}) => [type, value]));
+    }
+
+    const localDate = p => `${p.year}-${p.month}-${p.day}`;
+    const seconds = p => Number(p.hour) * 3600 +
+      Number(p.minute) * 60 + Number(p.second);
+
+    if (localDate(localParts(paths[0])) !== session.start_date ||
+        localDate(localParts(paths.at(-1))) === session.start_date) return middle;
+
+    // The manifest is in UTC order. Find the first frame after local midnight.
+    let lo = 0, hi = paths.length - 1;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (localDate(localParts(paths[mid])) === session.start_date) lo = mid + 1;
+      else hi = mid;
+    }
+    const before = 86400 - seconds(localParts(paths[lo - 1]));
+    const after = seconds(localParts(paths[lo]));
+    return before <= after ? lo - 1 : lo;
+  }
+
+  archiveDate.onchange = async () => {
+    const token = ++dateRequest;
+    const selected = archiveDate.value;
+    manifest = null;
+    get("archive-download-row").hidden = true;
+    get("archive-download").removeAttribute("href");
+    slider.disabled = true;
+    ++imageRequest;
+    image.hidden = true;
+    full.removeAttribute("href");
+    image.removeAttribute("src");
+    markFrame();
+    const status = get("archive-status");
+    status.textContent = selected === "" ? "" : "Loading frame list…";
+    if (selected === "") return;
+    try {
+      const night = (await catalog()).image_sessions[Number(selected)];
+      const result = await readJSON(night.manifest);
+      if (token !== dateRequest) return;
+      manifest = result;
+      if (manifest.frames.length &&
+          /^\d{4}-\d{2}-\d{2}$/.test(night.start_date) &&
+          manifest.start_date === night.start_date) {
+        get("archive-download").href =
+          `${media}/downloads/night-${night.start_date}.zip`;
+        get("archive-download-note").textContent =
+          ` · ${manifest.frames.length.toLocaleString()} full-resolution JPEGs; a full night can be several GB.`;
+        get("archive-download-row").hidden = false;
+      }
+      slider.max = Math.max(0, manifest.frames.length - 1);
+      slider.value = initialArchiveFrame(manifest);
+      slider.disabled = manifest.frames.length < 2;
+      if (manifest.frames.length) showFrame();
+      else status.textContent = "No frames available for this night.";
+    } catch {
+      if (token === dateRequest) {
+        status.textContent = "Frame list unavailable. Try another night or reload.";
+      }
+    }
+  };
+
+  const videoDateLabel = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium", timeZone: "UTC"
+  });
+
+  function timelapseLabel(item) {
+    // Treat these as calendar dates, independent of the viewer's timezone.
+    const end = new Date(`${item.window_end_date}T00:00:00Z`);
+    const night = new Date(end.getTime());
+    night.setUTCDate(night.getUTCDate() - 1);
+    return `Night of ${videoDateLabel.format(night)} · window ended ${videoDateLabel.format(end)}`;
+  }
+
+  videoDate.onchange = async () => {
+    const selected = videoDate.value;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    video.hidden = videoFile.hidden = true;
+    get("video-status").textContent = "";
+    if (selected === "") return;
+    const item = (await catalog()).videos[Number(selected)];
+    if (videoDate.value !== selected) return;
+    video.src = videoFile.href = media + item.path;
+    video.hidden = videoFile.hidden = false;
+    get("video-status").textContent =
+      `${timelapseLabel(item)} · ${(item.size_bytes / 1e6).toFixed(1)} MB · Press Play to start`;
+  };
+  video.onerror = () => {
+    if (video.hasAttribute("src")) {
+      get("video-status").textContent = "Video unavailable or playback failed.";
+    }
+  };
+
+  function setupPanel(panel, select, status, key, prompt, label) {
+    const section = get(panel);
+    let ready = false, loading = false;
+    section.addEventListener("allsky:activate", async () => {
+      if (ready || loading) return;
+      loading = true;
+      get(status).textContent = "Loading catalog…";
+      try {
+        const rows = (await catalog())[key];
+        setOptions(select, prompt, rows.map(label));
+        get(status).textContent = rows.length ? "" : "Nothing available yet.";
+        ready = true;
+        // The catalog lists newest entries first. Select once per page load.
+        if (rows.length) {
+          select.value = "0";
+          select.dispatchEvent(new Event("change"));
         }
+      } catch {
+        get(status).textContent = "Catalog unavailable. Select this tab again to retry.";
+      } finally {
+        loading = false;
+      }
+    });
+  }
 
-        image.addEventListener("load", function () {
-            button.disabled = false;
-            button.innerHTML = "&#x21bb; Refresh Image";
-        });
+  setupPanel("archive-panel", archiveDate, "archive-status", "image_sessions",
+             "Choose a night", row => `Night of ${row.start_date} (${row.frame_count} frames)`);
+  setupPanel("video-panel", videoDate, "video-status", "videos",
+             "Choose a timelapse", timelapseLabel);
+})();
+</script>
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll(".tabs [role=tab]")];
+  const panelFor = tab => document.getElementById(tab.getAttribute("aria-controls"));
 
-        image.addEventListener("error", function () {
-            button.disabled = false;
-            button.textContent = "Retry Refresh";
-        });
+  function activate(target) {
+    for (const tab of tabs) {
+      const selected = tab === target;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      panelFor(tab).hidden = !selected;
+    }
+    if (target.id !== "video-tab") document.getElementById("archive-video").pause();
+    if (target.id === "live-tab") poll();
+    else panelFor(target).dispatchEvent(new Event("allsky:activate"));
+  }
 
-        function refreshImage() {
-            const timestamp = Date.now();
-
-            button.disabled = true;
-            button.textContent = "Refreshing...";
-
-            stillLink.href = freshUrl(stillUrl, timestamp);
-            image.src = freshUrl(previewUrl, timestamp);
-        }
-
-        button.addEventListener("click", refreshImage);
-
-        // Load a fresh image when opening the page.
-        refreshImage();
-    </script>
-
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener("click", () => activate(tab));
+    tab.addEventListener("keydown", event => {
+      let next;
+      if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      tabs[next].focus();
+      activate(tabs[next]);
+    });
+  }
+})();
+</script>
 </body>
 </html>
