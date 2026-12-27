@@ -16,17 +16,26 @@
   input[type=range] { width: 100%; }
   #frame, #slider-time { font-variant-numeric: tabular-nums; }
   a { color: #9ed6ff; }
+  .tabs button, .controls button { touch-action: manipulation; }
+  @media (max-width: 520px) {
+    label[for="archive-slider"] {
+      display: block;
+      font-size: .875rem;
+      line-height: 1.35;
+      min-block-size: 2.7em;
+    }
+  }
 </style>
 </head>
 <body>
 <h1>AllSky Observatory</h1>
 <div class="tabs" role="tablist" aria-label="AllSky views">
   <button type="button" id="live-tab" role="tab" aria-selected="true"
-          aria-controls="live-panel">Live / Recent</button>
+          aria-controls="live-panel" >Live</button>
   <button type="button" id="archive-tab" role="tab" aria-selected="false"
-          aria-controls="archive-panel" tabindex="-1">Image Archive</button>
+          aria-controls="archive-panel" tabindex="-1" >Images</button>
   <button type="button" id="video-tab" role="tab" aria-selected="false"
-          aria-controls="video-panel" tabindex="-1">Historic Timelapses</button>
+          aria-controls="video-panel" tabindex="-1" >Videos</button>
 </div>
 <section id="live-panel" role="tabpanel" aria-labelledby="live-tab" tabindex="0">
 <p id="status" role="status">Connecting…</p>
@@ -36,7 +45,7 @@
   <button id="prev" disabled>Previous</button>
   <button id="next" disabled>Next</button>
   <button id="live" disabled>Back to live</button>
-  <a id="still" hidden target="_blank" rel="noopener">Open latest full-resolution still</a>
+  <a id="still" hidden target="_blank" rel="noopener">View Full Resolution</a>
 </div>
 <label for="slider">Recent frames <span id="slider-time"></span></label>
 <input id="slider" type="range" min="0" max="0" value="0" disabled>
@@ -73,10 +82,10 @@ function updateControls() {
   }
 
   const age = Math.max(0, Math.floor((Date.now() - completed) / 1000));
-  let state = following ? "Following live" : "Paused";
+  let state = following ? "Live" : "Paused";
   if (unavailable) state += " · Camera endpoint unreachable";
   else if (Number.isFinite(age)) {
-    state += ` · Latest capture completed ${age} s ago`;
+    state += ` · ${following ? "" : "latest "}${age} s ago`;
     if (age > 90) state += " (stale)";
   }
   if (!following && shown && index < 0) state += " · Displayed frame aged out";
@@ -95,7 +104,10 @@ function display(id) {
     pending = null;
     shown = id;
     $("image").src = candidate.src;
-    $("frame").textContent = `Displayed frame: ${frameTime(id)} · ${id}`;
+    $("still").href = fullResolutionURL(id);
+    $("still").hidden = false;
+    $("frame").textContent = `${frameTime(id)}`;
+    $("frame").title = id;
     updateControls();
   };
   candidate.onerror = () => {
@@ -149,7 +161,20 @@ $("slider").onchange = () => {
   updateControls();
 };
 
-$("still").href = `${media}/cam_still.jpg`;
+const archiveDayClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  year: "numeric", month: "2-digit", day: "2-digit"
+});
+
+function fullResolutionURL(id) {
+  const utc = id.slice(0, 10) + "T" +
+    id.slice(11, 19).replaceAll("-", ":") + "Z";
+  const {month, day, year} = Object.fromEntries(
+    archiveDayClock.formatToParts(new Date(utc))
+      .map(({type, value}) => [type, value])
+  );
+  return `${media}/archive/${month}-${day}-${year}/${id}.jpg`;
+}
 
 async function poll() {
   if (document.hidden || $("live-panel").hidden || polling) return;
@@ -164,7 +189,6 @@ async function poll() {
     completed = Date.parse(record.capture_completed_at);
     frames = (record.recent_frames ?? []).filter(id => framePattern.test(id));
     unavailable = false;
-    $("still").hidden = !Number.isFinite(completed);
     if (following && frames.includes(record.frame_id)) display(record.frame_id);
   } catch {
     unavailable = true;
@@ -182,34 +206,33 @@ document.addEventListener("visibilitychange", () => {
 </script>
 
 <section id="archive-panel" role="tabpanel" aria-labelledby="archive-tab" tabindex="0" hidden>
-  <p><label>Observing night (noon to noon, site local)
+  <p><label>Night
     <select id="archive-date" disabled></select>
   </label></p>
   <p id="archive-download-row" hidden>
-    <a id="archive-download" target="_blank" rel="noopener">Download night (.zip)</a>
+    <a id="archive-download" target="_blank" rel="noopener">Download ZIP</a>
     <span id="archive-download-note"></span>
   </p>
   <p id="archive-status" role="status"></p>
   <div class="controls">
     <button id="archive-prev" disabled>Previous</button>
     <button id="archive-next" disabled>Next</button>
-    <a id="archive-full" target="_blank" rel="noopener">Open JPEG in new tab</a>
+    <a id="archive-full" target="_blank" rel="noopener">Open JPEG</a>
   </div>
-  <label for="archive-slider">Frame <span id="archive-time"></span></label>
-  <input id="archive-slider" type="range" min="0" max="0" value="0" disabled>
+  <label for="archive-slider"><span id="archive-time"></span></label>
+  <input id="archive-slider" aria-label="Frame" type="range" min="0" max="0" value="0" disabled>
   <img id="archive-image" hidden alt="Selected historical all-sky frame"
        style="aspect-ratio: 4056 / 3040; object-fit: contain">
 </section>
 
 <section id="video-panel" role="tabpanel" aria-labelledby="video-tab" tabindex="0" hidden>
-  <p><label>Timelapse (site-local dates)
+  <p><label>Night
     <select id="video-date" disabled></select>
   </label></p>
-  <p>“Night of” names the evening before the window end date. Videos use a rolling capture window and may include daylight.</p>
   <p id="video-status" role="status"></p>
   <video id="archive-video" controls playsinline preload="metadata" hidden
          style="width: 100%; aspect-ratio: 4056 / 3040; background: #080b10"></video>
-  <p><a id="video-file" hidden target="_blank" rel="noopener">Open MP4 to save</a></p>
+  <p><a id="video-file" hidden target="_blank" rel="noopener">Open MP4</a></p>
 </section>
 
 <style>
@@ -218,7 +241,46 @@ document.addEventListener("visibilitychange", () => {
                  border-radius: .35rem; cursor: pointer; }
   .tabs button[aria-selected="true"] { background: #263d53; border-color: #9ed6ff; }
   .tabs button:focus-visible { outline: 2px solid #9ed6ff; outline-offset: 2px; }
-  #archive-status { min-block-size: 2lh; }
+  @media (max-width: 520px) {
+    body { padding: .75rem; }
+    h1 { margin: .25rem 0 .75rem; }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin-bottom: .65rem;
+    }
+    .tabs button, #live-panel .controls button {
+      min-height: 44px;
+      padding: .4rem .5rem;
+      font-size: .9rem;
+    }
+    #live-panel #slider-time { display: none; }
+    #archive-date, #video-date { display: block; width: 100%; margin-top: .25rem; }
+    #live-panel #status, #live-panel #frame {
+      margin: .35rem 0;
+      font-size: .875rem;
+      line-height: 1.35;
+    }
+    #live-panel #image { margin-top: .6rem; }
+    #live-panel .controls { gap: .4rem; align-items: center; }
+    #live-panel #still { flex-basis: 100%; font-size: .875rem; }
+    #live-panel label[for="slider"] { font-size: .875rem; }
+    #live-panel:has(#slider:active) #slider-time { display: inline; }
+  }
+  .controls button, #archive-date, #video-date {
+    min-height: 44px;
+    box-sizing: border-box;
+    font: inherit;
+    color: inherit;
+    background-color: #192330;
+    border: 1px solid #354354;
+    border-radius: .5rem;
+  }
+  .controls button { appearance: none; }
+  .controls button:disabled { opacity: .45; }
+  #archive-date, #video-date { max-width: 100%; padding-inline: .65rem; }
+  #archive-status { min-block-size: 1lh; margin: .25rem 0; font-size: .875rem; }
+  #archive-download-row, #video-status { font-size: .875rem; }
   #archive-full:not([href]) { visibility: hidden; }
   [hidden] { display: none !important; }
 </style>
@@ -266,7 +328,7 @@ document.addEventListener("visibilitychange", () => {
     const path = manifest?.frames[index];
     const file = path?.split("/").at(-1);
     get("archive-time").textContent = file
-      ? `${frameTime(file.slice(0, -4))} · ${index + 1} / ${manifest.frames.length}`
+      ? `${frameTime(file.slice(0, -4)).replace(" at ", " ")} (${index + 1} / ${manifest.frames.length})`
       : "";
     get("archive-prev").disabled = !file || index === 0;
     get("archive-next").disabled = !file || index >= manifest.frames.length - 1;
@@ -278,7 +340,7 @@ document.addEventListener("visibilitychange", () => {
     if (!path) return;
     const token = ++imageRequest;
     const status = get("archive-status");
-    status.textContent = "Loading selected frame…";
+    status.textContent = "Loading…";
     full.removeAttribute("href");
 
     const candidate = new Image();
@@ -371,7 +433,7 @@ document.addEventListener("visibilitychange", () => {
         get("archive-download").href =
           `${media}/downloads/night-${night.start_date}.zip`;
         get("archive-download-note").textContent =
-          ` · ${manifest.frames.length.toLocaleString()} full-resolution JPEGs; a full night can be several GB.`;
+          ` · ${manifest.frames.length.toLocaleString()} JPEGs · may be several GB`;
         get("archive-download-row").hidden = false;
       }
       slider.max = Math.max(0, manifest.frames.length - 1);
@@ -395,7 +457,7 @@ document.addEventListener("visibilitychange", () => {
     const end = new Date(`${item.window_end_date}T00:00:00Z`);
     const night = new Date(end.getTime());
     night.setUTCDate(night.getUTCDate() - 1);
-    return `Night of ${videoDateLabel.format(night)} · window ended ${videoDateLabel.format(end)}`;
+    return `Night of ${videoDateLabel.format(night)}`;
   }
 
   videoDate.onchange = async () => {
@@ -411,7 +473,7 @@ document.addEventListener("visibilitychange", () => {
     video.src = videoFile.href = media + item.path;
     video.hidden = videoFile.hidden = false;
     get("video-status").textContent =
-      `${timelapseLabel(item)} · ${(item.size_bytes / 1e6).toFixed(1)} MB · Press Play to start`;
+      `Ended ${videoDateLabel.format(new Date(`${item.window_end_date}T00:00:00Z`))} · ${(item.size_bytes / 1e6).toFixed(1)} MB`;
   };
   video.onerror = () => {
     if (video.hasAttribute("src")) {
