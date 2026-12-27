@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AllSky — Experimental Live View</title>
+<style>
+  :root { color-scheme: dark; font: 1rem system-ui; }
+  body { max-width: 58rem; margin: auto; padding: 1rem;
+         background: #10151d; color: #e3eaf2; }
+  h1 { font-size: 1.4rem; }
+  img { display: block; width: 100%; height: auto; background: #080b10; }
+  .controls { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+  button { padding: .5rem .8rem; font: inherit; }
+  input[type=range] { width: 100%; }
+  #frame, #slider-time { font-variant-numeric: tabular-nums; }
+  a { color: #9ed6ff; }
+</style>
+</head>
+<body>
+<h1>AllSky — Experimental Live View</h1>
+<p id="status" role="status">Connecting…</p>
+<p id="frame">No frame displayed yet.</p>
+<img id="image" width="811" height="608" alt="All-sky camera preview">
+<div class="controls">
+  <button id="prev" disabled>Previous</button>
+  <button id="next" disabled>Next</button>
+  <button id="live" disabled>Back to live</button>
+  <a id="still" hidden target="_blank" rel="noopener">Open latest full-resolution still</a>
+</div>
+<label for="slider">Recent frames <span id="slider-time"></span></label>
+<input id="slider" type="range" min="0" max="0" value="0" disabled>
+<script>
+"use strict";
+const media = "https://astropi.tail9a0889.ts.net";
+const $ = id => document.getElementById(id);
+const framePattern = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC$/;
+const siteClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", dateStyle: "medium", timeStyle: "long"
+});
+
+let frames = [], shown = null, following = true, dragging = false;
+let sliderFrames = [], pending = null, request = 0, polling = false;
+let completed = NaN, unavailable = false, imageError = false;
+
+function frameTime(id) {
+  return siteClock.format(new Date(
+    id.slice(0, 10) + "T" + id.slice(11, 19).replaceAll("-", ":") + "Z"
+  ));
+}
+
+function updateControls() {
+  const index = frames.indexOf(shown);
+  $("prev").disabled = index <= 0;
+  $("next").disabled = index < 0 || index >= frames.length - 1;
+  $("live").disabled = !frames.length || following;
+  if (!dragging) {
+    $("slider").max = Math.max(0, frames.length - 1);
+    $("slider").value = Math.max(0, index);
+    $("slider").disabled = frames.length < 2;
+    $("slider-time").textContent = index >= 0 ? frameTime(shown) : "";
+  }
+
+  const age = Math.max(0, Math.floor((Date.now() - completed) / 1000));
+  let state = following ? "Following live" : "Paused";
+  if (unavailable) state += " · Camera endpoint unreachable";
+  else if (Number.isFinite(age)) {
+    state += ` · Latest capture completed ${age} s ago`;
+    if (age > 90) state += " (stale)";
+  }
+  if (!following && shown && index < 0) state += " · Displayed frame aged out";
+  if (imageError) state += " · Selected preview unavailable";
+  if ($("status").textContent !== state) $("status").textContent = state;
+}
+
+function display(id) {
+  if (!id || pending === id || shown === id) return;
+  const token = ++request;
+  pending = id;
+  imageError = false;
+  const candidate = new Image();
+  candidate.onload = () => {
+    if (token !== request) return;
+    pending = null;
+    shown = id;
+    $("image").src = candidate.src;
+    $("frame").textContent = `Displayed frame: ${frameTime(id)} · ${id}`;
+    updateControls();
+  };
+  candidate.onerror = () => {
+    if (token !== request) return;
+    pending = null;
+    imageError = true;
+    updateControls();
+  };
+  candidate.src = `${media}/recent/${id}.jpg`;
+}
+
+function pause() {
+  following = false;
+  ++request;             // Ignore any in-flight live preview.
+  pending = null;
+  imageError = false;
+}
+
+function step(offset) {
+  const index = frames.indexOf(shown);
+  const target = index >= 0 ? frames[index + offset] : null;
+  if (!target) return;
+  pause();
+  display(target);
+  updateControls();
+}
+
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("live").onclick = () => {
+  following = true;
+  imageError = false;
+  display(frames.at(-1));
+  updateControls();
+};
+$("slider").oninput = () => {
+  if (!dragging) {
+    dragging = true;
+    sliderFrames = [...frames]; // Keep positions stable during a drag.
+    pause();
+  }
+  const id = sliderFrames[Number($("slider").value)];
+  if (id) $("slider-time").textContent = frameTime(id);
+  updateControls();
+};
+$("slider").onchange = () => {
+  const id = (dragging ? sliderFrames : frames)[Number($("slider").value)];
+  dragging = false;
+  pause();
+  display(id);
+  updateControls();
+};
+
+$("still").href = `${media}/cam_still.jpg`;
+
+async function poll() {
+  if (document.hidden || polling) return;
+  polling = true;
+  try {
+    const response = await fetch(`${media}/live.json`, {
+      cache: "no-cache",
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const record = await response.json();
+    completed = Date.parse(record.capture_completed_at);
+    frames = (record.recent_frames ?? []).filter(id => framePattern.test(id));
+    unavailable = false;
+    $("still").hidden = !Number.isFinite(completed);
+    if (following && frames.includes(record.frame_id)) display(record.frame_id);
+  } catch {
+    unavailable = true;
+  } finally {
+    polling = false;
+    updateControls();
+  }
+}
+
+poll();
+setInterval(poll, 10000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) poll();
+});
+</script>
+</body>
+</html>
