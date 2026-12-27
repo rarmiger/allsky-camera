@@ -175,6 +175,10 @@ document.addEventListener("visibilitychange", () => {
   <p><label>Observing night (noon to noon, site local)
     <select id="archive-date" disabled></select>
   </label></p>
+  <p id="archive-download-row" hidden>
+    <a id="archive-download" target="_blank" rel="noopener">Download night (.zip)</a>
+    <span id="archive-download-note"></span>
+  </p>
   <p id="archive-status" role="status"></p>
   <div class="controls">
     <button id="archive-prev" disabled>Previous</button>
@@ -333,6 +337,8 @@ document.addEventListener("visibilitychange", () => {
     const token = ++dateRequest;
     const selected = archiveDate.value;
     manifest = null;
+    get("archive-download-row").hidden = true;
+    get("archive-download").removeAttribute("href");
     slider.disabled = true;
     ++imageRequest;
     image.hidden = true;
@@ -347,6 +353,15 @@ document.addEventListener("visibilitychange", () => {
       const result = await readJSON(night.manifest);
       if (token !== dateRequest) return;
       manifest = result;
+      if (manifest.frames.length &&
+          /^\d{4}-\d{2}-\d{2}$/.test(night.start_date) &&
+          manifest.start_date === night.start_date) {
+        get("archive-download").href =
+          `${media}/downloads/night-${night.start_date}.zip`;
+        get("archive-download-note").textContent =
+          ` · ${manifest.frames.length.toLocaleString()} full-resolution JPEGs; a full night can be several GB.`;
+        get("archive-download-row").hidden = false;
+      }
       slider.max = Math.max(0, manifest.frames.length - 1);
       slider.value = initialArchiveFrame(manifest);
       slider.disabled = manifest.frames.length < 2;
